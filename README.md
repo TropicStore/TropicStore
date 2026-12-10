@@ -87,15 +87,24 @@ This allows the system to:
 
 ### 4. Mobile Application
 
-A dedicated **mobile application** was developed as part of TropicStore.
+A dedicated cross-platform **mobile application** (Android & iOS) was developed as part of TropicStore using **React Native and TypeScript**.
+
+The app does not connect to AWS IoT directly. Instead it talks to a serverless AWS backend over HTTPS:
+
+* **Amazon Cognito** – user sign-up, email verification, login and password reset
+* **Amazon API Gateway (HTTP API)** – the single entry point for all app requests
+* **AWS Lambda** – reads telemetry and updates chamber settings/controls
+* **Amazon DynamoDB** – stores the chamber's telemetry history
+* **AWS IoT Device Shadow** – holds the chamber's desired settings and the ESP32's reported actuator state
 
 The application provides a user interface for:
 
-* Monitoring chamber conditions
-* Viewing sensor readings
-* Monitoring actuator states
-* Controlling supported system functions
-* Configuring system parameters
+* Monitoring chamber conditions in real time
+* Viewing live and historical sensor readings with charts
+* Monitoring actuator states reported by the ESP32
+* Switching between AUTO and MANUAL operating modes
+* Controlling the LED strip remotely
+* Configuring target temperature, humidity, tolerances and gas thresholds in the cloud
 * Interacting with the IoT-enabled ripening chamber remotely
 
 ---
@@ -105,22 +114,28 @@ The application provides a user interface for:
 ```text
                          ┌──────────────────────┐
                          │     Mobile App       │
-                         │                      │
+                         │ (React Native · TS)  │
                          │ Monitoring & Control │
-                         └──────────┬───────────┘
-                                    │
-                                    │
-                              MQTT / Cloud
-                                    │
-                                    ▼
-                         ┌──────────────────────┐
-                         │      AWS IoT         │
-                         │                      │
-                         │ Cloud Communication  │
-                         └──────────┬───────────┘
-                                    │
-                                    │ MQTT
-                                    ▼
+                         └───┬──────────────┬───┘
+                 Login (JWT) │              │ HTTPS + Bearer token
+                             ▼              ▼
+                ┌────────────────┐  ┌──────────────────────┐
+                │ Amazon Cognito │  │ API Gateway + Lambda │
+                │   User Pool    │  │   (FruitChamberAPI)  │
+                └────────────────┘  └───┬──────────────┬───┘
+                                        │              │
+                                        ▼              ▼
+                           ┌────────────────┐  ┌────────────────┐
+                           │   DynamoDB     │  │ Device Shadow  │
+                           │  (Telemetry)   │  │ desired/report │
+                           └───────▲────────┘  └───────▲────────┘
+                                   │ IoT Rule          │
+                         ┌─────────┴───────────────────┴─┐
+                         │           AWS IoT              │
+                         │      Cloud Communication       │
+                         └──────────────┬─────────────────┘
+                                        │ MQTT
+                                        ▼
                          ┌──────────────────────┐
                          │        ESP32         │
                          │                      │
@@ -172,6 +187,21 @@ The project uses the following technologies:
 * **Arduino Libraries**
 * **Git & GitHub**
 
+### Mobile Application Stack
+
+| Area | Technologies |
+| --- | --- |
+| Framework | React Native 0.76, TypeScript, React 18 |
+| Navigation | React Navigation 7 (bottom tabs + native stacks) |
+| State management | Zustand |
+| Authentication | AWS Amplify v6 + Amazon Cognito |
+| Networking | Axios (API Gateway HTTP API) |
+| Charts & UI | react-native-gifted-charts, react-native-svg, Linear Gradient, React Native Paper, Vector Icons |
+| Local storage | AsyncStorage |
+| Connectivity | NetInfo |
+| Backend | Amazon API Gateway, AWS Lambda, Amazon DynamoDB, AWS IoT Device Shadow |
+| Tooling | Node.js ≥ 18, Metro, Jest, ESLint, Prettier |
+
 ---
 
 ## 📂 Repository Structure
@@ -182,6 +212,24 @@ TropicStore/
 ├── TropicStore.ino
 │
 ├── README.md
+│
+├── FruitSense/                  # TropicStore mobile app (internal codename folder)
+│   ├── App.tsx                  # App root (SafeArea + Theme + Navigation)
+│   ├── index.js                 # Entry point (loads Amplify configuration)
+│   ├── android/  ios/           # Native Android and iOS projects
+│   ├── backend/auth/            # Optional DynamoDB-based auth Lambda
+│   ├── database/                # DynamoDB table schemas
+│   └── src/
+│       ├── components/          # Reusable UI components
+│       ├── constants/           # config.ts, colors, spacing, typography
+│       ├── context/             # Theme context
+│       ├── hooks/               # useAuth, useChamberData, useChamberState, useSettings
+│       ├── navigation/          # Auth, main tab and settings navigators
+│       ├── screens/             # Auth, Home, Analytics, Control, Alerts, Devices, Settings
+│       ├── services/            # Amplify, auth, API client, demo backend
+│       ├── store/               # Zustand stores + polling engine
+│       ├── types/               # TypeScript types
+│       └── utils/               # Helpers
 │
 └── ...
 ```
@@ -209,20 +257,94 @@ The `.ino` file contains the main ESP32 firmware responsible for:
 
 ## 📱 Mobile Application
 
-TropicStore includes a dedicated mobile application developed to provide users with an accessible interface for interacting with the smart ripening chamber.
+TropicStore includes a dedicated mobile application, built with **React Native and TypeScript**, that runs on both **Android and iOS**. It gives users an accessible interface for monitoring and managing the smart ripening chamber from anywhere.
 
-The application communicates with the IoT infrastructure and allows users to remotely monitor and manage the system.
+The app communicates with the chamber through a secure AWS backend: it signs users in with **Amazon Cognito** and sends all data requests over HTTPS to **API Gateway**, which forwards them to a **Lambda** function that reads telemetry from **DynamoDB** and reads/writes the chamber's **AWS IoT Device Shadow**. The app never holds AWS keys or device certificates.
 
 ### Main functions include:
 
 * 📊 Viewing real-time sensor information
 * 🌡️ Monitoring temperature
 * 💧 Monitoring humidity
-* 🧪 Monitoring gas sensor readings
+* 🧪 Monitoring gas sensor readings (MQ-3) with LOW / NORMAL / HIGH status
 * ⚙️ Monitoring system and actuator status
-* 🎛️ Controlling supported actuators
-* 🔧 Configuring threshold values
+* 🎛️ Switching between AUTO and MANUAL modes and controlling the LED strip
+* 🔧 Configuring target values, tolerances and gas thresholds
+* 📈 Viewing historical charts and statistics
 * 📡 Interacting with the chamber remotely
+
+### App Screens
+
+| Screen | Description |
+| --- | --- |
+| 🔐 **Login / Sign Up / Verify Email / Forgot Password** | Account creation with email verification code, login and password reset through Amazon Cognito |
+| 🏠 **Home** | Chamber status, live temperature, humidity and gas level gauge, current operating mode, and status chips for the Peltier, mist maker, fan and LED |
+| 📊 **Analytics** | Temperature, humidity and gas charts over **Live**, **7 Days** and **30 Days**, with average temperature, humidity and gas, highest/lowest temperature and highest gas |
+| 🎛️ **Control** | AUTO / MANUAL mode selector, LED strip toggle, live readings and the actuator states reported by the ESP32 |
+| 🔔 **Alerts** | Alert feed filterable by Critical, Warning, Info and Resolved |
+| 📟 **Devices** | Overview of the chamber hub and connected sensors |
+| ⚙️ **Settings** | Profile, Chamber Settings, Monitoring Thresholds, Notifications, Report Schedule, Units and About TropicStore |
+
+### Operating Modes
+
+* **AUTO** – the ESP32 automatically adjusts the actuators to keep the chamber within the target settings.
+* **MANUAL** – the ESP32 relies on its local manual handling.
+
+The LED strip can be switched on from the app, and the ESP32 turns it off automatically after **5 minutes**.
+
+### Chamber Settings (stored in the cloud)
+
+The following values are written to the AWS IoT Device Shadow from the app and picked up by the ESP32:
+
+| Setting | Field |
+| --- | --- |
+| Target Temperature | `targetTemperature` |
+| Temperature Tolerance | `temperatureTolerance` |
+| Target Humidity | `targetHumidity` |
+| Humidity Tolerance | `humidityTolerance` |
+| Gas Threshold High | `gasThresholdHigh` |
+| Gas Threshold Low | `gasThresholdLow` |
+
+### Live Data Updates
+
+The app uses a polling engine that refreshes the latest telemetry every **5 seconds**, the chamber state every **5 seconds** and the history every **30 seconds**. Polling starts when a screen that needs live data is opened and stops when none are open, so no duplicate requests are made.
+
+### Demo Mode
+
+If the backend URL is not configured, the app automatically switches to a built-in **demo backend** that generates realistic simulated chamber data. This allows every screen to be tested without AWS.
+
+### Backend API Used by the App
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/health` | Backend health check |
+| `GET` | `/chamber/latest` | Latest sensor telemetry |
+| `GET` | `/chamber/history?limit=N` | Historical telemetry for charts |
+| `GET` | `/chamber/state` | Device Shadow (desired + reported state) |
+| `PUT` | `/chamber/settings` | Update targets, tolerances and gas thresholds |
+| `POST` | `/chamber/control` | Send operating mode and LED commands |
+
+### Telemetry Stored in DynamoDB
+
+Telemetry published by the ESP32 to `tropicstore/chamber01/telemetry` is saved by an IoT Rule into the `FruitChamberTelemetry` table (partition key `deviceId`, sort key `timestamp`). Each record contains:
+
+```json
+{
+  "deviceId": "chamber01",
+  "timestamp": 1788500000000,
+  "temperature": 28.4,
+  "humidity": 82.1,
+  "dht_valid": true,
+  "mq3_raw": 1234,
+  "mq3_filtered": 1200,
+  "mq3_ppm": 0,
+  "mq3_voltage": 1.8,
+  "mq3_rs": 15.2,
+  "mq3_ro": 0,
+  "mq3_calibrated": false,
+  "mq3_warmed_up": true
+}
+```
 
 The mobile application provides an additional layer between the user and the physical ripening chamber, making the system easier to monitor and operate.
 
@@ -370,22 +492,29 @@ The ESP32 can publish information such as:
 
 The cloud communication also allows control information to be sent back to the ESP32.
 
+The mobile app reaches this communication system through API Gateway and Lambda: telemetry is read from DynamoDB, and settings and commands are written to the AWS IoT Device Shadow, which the ESP32 receives over MQTT.
+
 This creates a two-way communication system:
 
 ```text
-                 AWS IoT
-                /       \
-               /         \
-          MQTT             MQTT
-           ▲                 ▼
-           │                 │
-           ▼                 ▼
-        ESP32  ◄──────────► Mobile App
-           │
-           │
-     ┌─────┴─────┐
-     ▼           ▼
-  Sensors     Actuators
+                 Mobile App
+                     │  HTTPS
+                     ▼
+            API Gateway + Lambda
+             │               │
+             ▼               ▼
+         DynamoDB      Device Shadow
+             ▲               │
+             │  IoT Rule     │
+             └──── AWS IoT ──┘
+                     ▲ │
+                MQTT │ │ MQTT
+                     │ ▼
+                   ESP32
+                     │
+               ┌─────┴─────┐
+               ▼           ▼
+            Sensors     Actuators
 ```
 
 ---
@@ -395,6 +524,8 @@ This creates a two-way communication system:
 One of the IoT features of TropicStore is the ability to configure system thresholds remotely.
 
 Instead of changing values directly in the ESP32 firmware every time, threshold values can be sent through the MQTT/AWS IoT communication system.
+
+In the mobile app, the **Chamber Settings** screen lets the user change the target temperature, temperature tolerance, target humidity, humidity tolerance and the high/low gas thresholds. These are saved to the AWS IoT Device Shadow and applied by the ESP32.
 
 This makes the system more flexible and allows operating conditions to be adjusted remotely through the mobile application.
 
@@ -511,9 +642,43 @@ Connect the ESP32 to the computer through USB and upload the `.ino` firmware usi
 
 ### 9. Configure the Mobile Application
 
-Install and configure the TropicStore mobile application according to the application's setup requirements.
+**Requirements:** Node.js 18 or newer, plus Android Studio (Android) and/or Xcode with CocoaPods (iOS) set up for React Native development.
 
-Ensure that the application is connected to the same IoT infrastructure and MQTT communication system used by the ESP32.
+Install the dependencies:
+
+```bash
+cd FruitSense
+npm install
+
+# iOS only
+cd ios && pod install && cd ..
+```
+
+Update `src/constants/config.ts` with your AWS values:
+
+```ts
+apiBaseUrl: 'https://<api-id>.execute-api.ap-southeast-1.amazonaws.com', // no trailing slash
+deviceId: 'chamber01',
+aws: {
+  region: 'ap-southeast-1',
+  cognito: {
+    userPoolId: '<your-user-pool-id>',
+    userPoolClientId: '<your-app-client-id>',
+  },
+},
+```
+
+Run the app:
+
+```bash
+npm start          # start the Metro bundler
+npm run android    # run on Android (in a second terminal)
+npm run ios        # run on iOS
+```
+
+If `apiBaseUrl` is left as the placeholder, the app runs in **demo mode** with simulated data.
+
+Ensure that the application is connected to the same AWS backend (API Gateway, DynamoDB and Device Shadow) used by the ESP32.
 
 ### 10. Monitor the System
 
@@ -566,6 +731,13 @@ The following information should **never be committed to a public GitHub reposit
 
 For public repositories, sensitive credentials should be stored separately and loaded securely during deployment.
 
+### Mobile Application Security
+
+* The app never connects to AWS IoT Core directly and contains **no AWS access keys or device certificates**.
+* All requests go to API Gateway over **HTTPS**, with the user's Cognito access token sent as `Authorization: Bearer <token>`.
+* Login sessions are managed by **AWS Amplify**, which stores and refreshes tokens securely.
+* The Cognito User Pool ID, App Client ID and API URL in `config.ts` are public configuration values, not secrets.
+
 ---
 
 ## 📊 System Features
@@ -580,7 +752,10 @@ The completed TropicStore system provides:
 * ✅ MQTT communication
 * ✅ AWS IoT integration
 * ✅ Remote threshold configuration
-* ✅ Mobile application
+* ✅ Mobile application (Android & iOS)
+* ✅ Secure user accounts with Amazon Cognito
+* ✅ Live dashboard and historical analytics
+* ✅ AUTO / MANUAL mode switching from the app
 * ✅ Remote monitoring and control
 * ✅ Reduced manual monitoring
 
@@ -592,7 +767,13 @@ Potential future improvements to TropicStore include:
 
 ### 1. 📱 Mobile Application Enhancements
 
-Further improvements to the mobile application could include advanced dashboards, improved visualization, and enhanced user interaction.
+Further improvements to the mobile application could include:
+
+* Connecting the Alerts screen to real threshold events from the chamber
+* Connecting the Devices screen to live device status data
+* Push notifications for critical events and scheduled reports
+* Syncing user preferences and monitoring thresholds to the cloud
+* Managing multiple chambers from a single account
 
 ### 2. 🤖 Machine-Learning-Based Ripeness Prediction
 
@@ -639,6 +820,8 @@ The hardware and control algorithms could be optimized to reduce energy consumpt
 **Cloud Platform:** AWS IoT
 
 **Communication Protocol:** MQTT
+
+**Mobile Application:** React Native (Android & iOS)
 
 ---
 
