@@ -1,4 +1,4 @@
-# 🍌 TropicStore – Smart Fruit Ripening Chamber
+# TropicStore – Smart Fruit Ripening Chamber
 
 ## 📌 Project Overview
 
